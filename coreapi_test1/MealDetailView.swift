@@ -10,156 +10,149 @@ import SwiftUI
 import Foundation
 import CoreData
 
+
+
 struct MealDetailView: View {
     let mealData: [String: String]
     @State private var instructions = ""
     @State private var review = ""
+    @State private var rating: Int = 0 // New Rating state
     @State private var isFav = false
+    @State private var showSaveAlert = false // Success Feedback
     
     @Environment(\.managedObjectContext) var moc
-    @Environment(\.dismiss) var dismiss // Useful for navigation stability
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 15) {
-                // 1. FIXED IMAGE FRAME
-                AsyncImage(url: URL(string: mealData["strMealThumb"] ?? "")) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image
-                            .resizable() // Crucial for sizing
-                            .scaledToFill()
-                            .frame(height: 250)
-                            .clipped() // Keeps it inside the box
-                    case .failure:
-                        Image(systemName: "photo")
-                            .frame(height: 250)
-                    default:
-                        ProgressView()
-                            .frame(height: 250)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .background(Color.gray.opacity(0.1))
-                .cornerRadius(12)
-                .padding(.horizontal)
-
-                // 2. HEADER: NAME + HEART
-                HStack(alignment: .top) {
-                    Text(mealData["strMeal"] ?? "")
-                        .font(.largeTitle)
-                        .bold()
-                        .fixedSize(horizontal: false, vertical: true) // Prevents cutting off name
-                    
-                    Spacer()
-                    
-                    Button {
-                        isFav.toggle()
-                        saveData()
-                    } label: {
-                        Image(systemName: isFav ? "heart.fill" : "heart")
-                            .foregroundColor(.red)
-                            .font(.system(size: 28))
-                            .padding(8)
-                            .background(Circle().fill(Color.white).shadow(radius: 2))
-                    }
-                }
-                .padding(.horizontal)
-
-                // 3. INSTRUCTIONS BOX
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Cooking Instructions")
-                        .font(.headline)
-                        .foregroundColor(.blue)
-                    
-                    Text(instructions.isEmpty ? "Loading details..." : instructions)
-                        .font(.body)
-                        .lineSpacing(5)
-                }
-                .padding()
-                .background(Color.white)
-                .cornerRadius(12)
-                .shadow(color: .black.opacity(0.05), radius: 5)
-                .padding(.horizontal)
+            VStack(alignment: .leading, spacing: 20) {
                 
-                Divider().padding(.vertical)
+                // 1. FIXED IMAGE
+                AsyncImage(url: URL(string: mealData["strMealThumb"] ?? "")) { phase in
+                    if let image = phase.image {
+                        image.resizable().scaledToFill().frame(height: 250).clipped()
+                    } else {
+                        Rectangle().fill(Color.gray.opacity(0.1)).frame(height: 250)
+                            .overlay(ProgressView())
+                    }
+                }
+                .cornerRadius(12).padding(.horizontal)
 
-                // 4. REVIEW BOX (Task 1.3 requirement)
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Your Personal Review")
-                        .font(.headline)
-                    
-                    TextField("Tell us what you think...", text: $review, axis: .vertical) // axis vertical for multiline
-                        .padding()
-                        .background(Color.gray.opacity(0.1))
-                        .cornerRadius(10)
-                        .lineLimit(3...6)
+                    HStack {
+                        Text(mealData["strMeal"] ?? "").font(.title).bold()
+                        Spacer()
+                        // HEART ICON
+                        Button {
+                            isFav.toggle()
+                            saveData() // Autosave favorite status
+                        } label: {
+                            Image(systemName: isFav ? "heart.fill" : "heart")
+                                .foregroundColor(.red).font(.title)
+                        }
+                    }
 
-                    Button(action: saveData) {
-                        Text("Save Feedback")
-                            .bold()
-                            .frame(maxWidth: .infinity)
-                            .padding()
-                            .background(Color.blue)
-                            .foregroundColor(.white)
-                            .cornerRadius(12)
+                    // 2. STAR RATING SYSTEM
+                    HStack {
+                        Text("Rating:").font(.headline)
+                        ForEach(1...5, id: \.self) { index in
+                            Image(systemName: index <= rating ? "star.fill" : "star")
+                                .foregroundColor(.yellow)
+                                .onTapGesture {
+                                    rating = index
+                                }
+                        }
+                    }
+                }
+                .padding(.horizontal)
+
+                Divider().padding(.horizontal)
+
+                // 3. INSTRUCTIONS
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Cooking Instructions").font(.headline).foregroundColor(.blue)
+                    Text(instructions.isEmpty ? "Fetching recipe..." : instructions).font(.body)
+                }.padding(.horizontal)
+
+                // 4. REVIEW BOX
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Review this Meal").font(.headline)
+                    TextEditor(text: $review)
+                        .frame(height: 100)
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.gray.opacity(0.3)))
+                    
+                    Button(action: {
+                        saveData()
+                        showSaveAlert = true // Visual confirmation!
+                    }) {
+                        Text("Save All Feedback")
+                            .bold().frame(maxWidth: .infinity).padding()
+                            .background(Color.blue).foregroundColor(.white).cornerRadius(10)
                     }
                 }
                 .padding()
                 .background(Color.gray.opacity(0.05))
-                .cornerRadius(15)
-                .padding(.horizontal)
-                
-                Spacer(minLength: 50) // Ensures user can scroll to see button
+                .cornerRadius(15).padding(.horizontal)
             }
         }
-        .navigationTitle("Detail")
-        .navigationBarTitleDisplayMode(.inline) // Stops the jumpy flashing
+        .navigationTitle("Details")
+        .navigationBarTitleDisplayMode(.inline)
         .onAppear {
-            loadLocal()
+            loadLocal() // THIS "POPULATES" DATA ON OPEN
             fetchFullDetail()
+        }
+        .alert("Data Saved", isPresented: $showSaveAlert) {
+            Button("OK", role: .cancel) { }
+        } message: {
+            Text("Your review and star rating have been synced locally.")
         }
     }
 
-    // Logic remains same, ensures primary key match
+    // SAVING TO CORE DATA
     func saveData() {
         let id = mealData["idMeal"] ?? ""
         let request: NSFetchRequest<MealEntity> = MealEntity.fetchRequest()
         request.predicate = NSPredicate(format: "id == %@", id)
         
-        let entity = (try? moc.fetch(request).first) ?? MealEntity(context: moc)
-        entity.id = id
+        let entity: MealEntity
+        if let existing = try? moc.fetch(request).first {
+            entity = existing
+        } else {
+            entity = MealEntity(context: moc)
+            entity.id = id
+        }
+        
+        // Populate all attributes
         entity.name = mealData["strMeal"]
         entity.image = mealData["strMealThumb"]
         entity.review = review
+        entity.rating = Int16(rating) // Saving stars
         entity.isFavorite = isFav
         
         try? moc.save()
+        print("DEBUG: Saved \(entity.name ?? "") with rating \(entity.rating)")
     }
 
+    // LOADING FROM CORE DATA (Requirement 1.3: Populate next time open)
     func loadLocal() {
         let id = mealData["idMeal"] ?? ""
         let request: NSFetchRequest<MealEntity> = MealEntity.fetchRequest()
         request.predicate = NSPredicate(format: "id == %@", id)
+        
         if let saved = try? moc.fetch(request).first {
             self.review = saved.review ?? ""
             self.isFav = saved.isFavorite
+            self.rating = Int(saved.rating) // Populate Stars
+            print("DEBUG: Loaded \(saved.name ?? "") with stars \(saved.rating)")
         }
     }
 
     func fetchFullDetail() {
         let id = mealData["idMeal"] ?? ""
-        let urlString = "https://www.themealdb.com/api/json/v1/1/lookup.php?i=\(id)"
-        guard let url = URL(string: urlString) else { return }
-        
+        let url = URL(string: "https://www.themealdb.com/api/json/v1/1/lookup.php?i=\(id)")!
         URLSession.shared.dataTask(with: url) { data, _, _ in
-            if let data = data,
-               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let meals = json["meals"] as? [[String: Any]],
-               let firstMeal = meals.first {
-                DispatchQueue.main.async {
-                    self.instructions = firstMeal["strInstructions"] as? String ?? "Instructions not found."
-                }
+            if let data = data, let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let m = (json["meals"] as? [[String: Any]])?.first {
+                DispatchQueue.main.async { self.instructions = m["strInstructions"] as? String ?? "" }
             }
         }.resume()
     }
